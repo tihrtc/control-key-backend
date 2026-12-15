@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import httpx
 from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -258,6 +259,18 @@ def _resolve_active_user_status_id(db: Session) -> int:
     return int(fallback.id) if fallback else 1
 
 
+def _is_retryable_db_conflict(exc: OperationalError) -> bool:
+    orig = getattr(exc, "orig", None)
+    args = getattr(orig, "args", ()) if orig else ()
+    code = args[0] if args else None
+    msg = str(orig or exc).lower()
+    return code in {1020, 1205, 1213} or (
+        "record has changed since last read" in msg
+        or "deadlock found" in msg
+        or "lock wait timeout" in msg
+    )
+
+
 def _sync_local_operator(db: Session, sso_user: dict[str, Any]):
     from app.models.user import SystemUser, User
 
@@ -271,94 +284,130 @@ def _sync_local_operator(db: Session, sso_user: dict[str, Any]):
     display_name = str(sso_user.get("display_name") or login or "Usuário SSO")[:100]
     email = str(sso_user.get("mail") or "").strip()
     is_admin = has_permission(sso_user, scope="admin")
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
 
-    candidates = [c for c in {registration, login} if c]
-    operator = (
-        db.query(User)
-        .filter(User.registration_number.in_(candidates))
-        .first()
-        if candidates
-        else None
-    )
+    max_attempts = 3
+    operator = None
 
-    if not operator and email:
-        sys_existing = (
-            db.query(SystemUser)
-            .filter(SystemUser.email == email[:100])
-            .first()
-        )
-        if sys_existing and sys_existing.user:
-            operator = sys_existing.user
-
-    if not operator:
-        operator = User(
-            registration_number=registration,
-            name=display_name,
-            user_type="system_user",
-            status_id=_resolve_active_user_status_id(db),
-        )
-        db.add(operator)
-        db.flush()
-    else:
-        operator.name = display_name
-        if operator.user_type != "system_user":
-            operator.user_type = "system_user"
-
-    if email:
-        sys_user = (
-            db.query(SystemUser)
-            .filter(SystemUser.user_id == operator.id)
-            .first()
-        )
-        if not sys_user:
-            email_conflict = (
-                db.query(SystemUser)
-                .filter(SystemUser.email == email[:100])
+    for attempt in range(1, max_attempts + 1):
+        try:
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            candidates = [c for c in {registration, login} if c]
+            operator = (
+                db.query(User)
+                .filter(User.registration_number.in_(candidates))
                 .first()
+                if candidates
+                else None
             )
-            if not email_conflict:
-                sys_user = SystemUser(
-                    user_id=operator.id,
-                    email=email[:100],
-                    password_hash=secrets.token_hex(32),
-                    last_login=now,
-                )
-                db.add(sys_user)
-                db.flush()
-        else:
-            sys_user.last_login = now
 
-        if sys_user and is_admin:
-            try:
-                from app.models.permission import Role, SystemUserRole
-
-                admin_role = (
-                    db.query(Role)
-                    .filter(Role.code.in_(["admin", "ADMIN", "administrator", "ADMINISTRATOR"]))
+            if not operator and email:
+                sys_existing = (
+                    db.query(SystemUser)
+                    .filter(SystemUser.email == email[:100])
                     .first()
                 )
-                if admin_role:
-                    existing_link = (
-                        db.query(SystemUserRole)
-                        .filter(
-                            SystemUserRole.system_user_id == sys_user.id,
-                            SystemUserRole.role_id == admin_role.id,
-                        )
+                if sys_existing and sys_existing.user:
+                    operator = sys_existing.user
+
+            if not operator:
+                operator = User(
+                    registration_number=registration,
+                    name=display_name,
+                    user_type="system_user",
+                    status_id=_resolve_active_user_status_id(db),
+                )
+                db.add(operator)
+                db.flush()
+            else:
+                if operator.name != display_name:
+                    operator.name = display_name
+                if operator.user_type != "system_user":
+                    operator.user_type = "system_user"
+
+            if email:
+                sys_user = (
+                    db.query(SystemUser)
+                    .filter(SystemUser.user_id == operator.id)
+                    .first()
+                )
+                if not sys_user:
+                    email_conflict = (
+                        db.query(SystemUser)
+                        .filter(SystemUser.email == email[:100])
                         .first()
                     )
-                    if not existing_link:
-                        db.add(
-                            SystemUserRole(
-                                system_user_id=sys_user.id,
-                                role_id=admin_role.id,
-                            )
+                    if not email_conflict:
+                        sys_user = SystemUser(
+                            user_id=operator.id,
+                            email=email[:100],
+                            password_hash=secrets.token_hex(32),
+                            last_login=now,
                         )
-            except Exception:
-                logger.debug("[sso] vínculo automático de role admin ignorado", exc_info=True)
+                        db.add(sys_user)
+                        db.flush()
+                else:
+                    should_update_login = (
+                        sys_user.last_login is None
+                        or (now - sys_user.last_login).total_seconds() >= 300
+                    )
+                    if should_update_login:
+                        sys_user.last_login = now
 
-    db.commit()
-    db.refresh(operator)
+                if sys_user and is_admin:
+                    try:
+                        from app.models.permission import Role, SystemUserRole
+
+                        admin_role = (
+                            db.query(Role)
+                            .filter(
+                                Role.code.in_(
+                                    ["admin", "ADMIN", "administrator", "ADMINISTRATOR"]
+                                )
+                            )
+                            .first()
+                        )
+                        if admin_role:
+                            existing_link = (
+                                db.query(SystemUserRole)
+                                .filter(
+                                    SystemUserRole.system_user_id == sys_user.id,
+                                    SystemUserRole.role_id == admin_role.id,
+                                )
+                                .first()
+                            )
+                            if not existing_link:
+                                db.add(
+                                    SystemUserRole(
+                                        system_user_id=sys_user.id,
+                                        role_id=admin_role.id,
+                                    )
+                                )
+                    except Exception:
+                        logger.debug(
+                            "[sso] vínculo automático de role admin ignorado",
+                            exc_info=True,
+                        )
+
+            db.commit()
+            break
+        except OperationalError as exc:
+            db.rollback()
+            if _is_retryable_db_conflict(exc) and attempt < max_attempts:
+                logger.warning(
+                    "[sso] conflito de transação ao sincronizar operador (tentativa %s/%s): %s",
+                    attempt,
+                    max_attempts,
+                    exc,
+                )
+                time.sleep(0.05 * attempt)
+                continue
+            raise
+
+    if operator is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Falha ao sincronizar operador local.",
+        )
 
     setattr(operator, "sso_user", sso_user)
     setattr(operator, "sso_login", login)
