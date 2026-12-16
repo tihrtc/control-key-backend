@@ -42,6 +42,30 @@ class Block(Base):
     )
 
 
+class DepartmentSubdepartment(Base):
+    __tablename__ = "tb_department_subdepartments"
+    __table_args__ = (
+        UniqueConstraint(
+            "department_id",
+            "subdepartment_id",
+            name="uq_department_subdepartments_pair",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    department_id = Column(
+        Integer,
+        ForeignKey("tb_departments.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    subdepartment_id = Column(
+        Integer,
+        ForeignKey("tb_departments.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at = Column(TIMESTAMP, server_default=func.current_timestamp(), nullable=False)
+
+
 class Department(Base):
     __tablename__ = "tb_departments"
 
@@ -52,6 +76,13 @@ class Department(Base):
     created_at = Column(TIMESTAMP, server_default=func.current_timestamp())
 
     status = relationship("Status")
+    subdepartments = relationship(
+        "Department",
+        secondary="tb_department_subdepartments",
+        primaryjoin="Department.id == DepartmentSubdepartment.department_id",
+        secondaryjoin="Department.id == DepartmentSubdepartment.subdepartment_id",
+        backref="parent_departments",
+    )
 
 
 class Floor(Base):

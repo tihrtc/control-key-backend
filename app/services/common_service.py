@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 
 class CommonService:
-    """Service responsible for orchestrating business logic for keys, blocks, floors, statuses, users, and jobs lookups."""
+    """Service responsible for orchestrating business logic for keys, blocks, floors, departments, subdepartments, statuses, users, and jobs lookups."""
 
     def __init__(self, db: Session, repository: Optional[CommonRepository] = None):
         self.db = db
@@ -40,6 +40,35 @@ class CommonService:
                 "nome": f.name,
             }
             for f in floors
+        ]
+
+    def get_departments_options(self) -> List[Dict[str, Any]]:
+        """Fetch departments from repository returning public_id, nome, and has_subdepartments."""
+        departments = self.repository.get_all_departments()
+        return [
+            {
+                "public_id": str(d.public_id),
+                "nome": d.name,
+                "has_subdepartments": bool(getattr(d, "subdepartments", [])),
+            }
+            for d in departments
+        ]
+
+    def get_subdepartments_options(
+        self,
+        department_public_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Fetch subdepartments from repository returning public_id, nome, and department_public_id."""
+        rows = self.repository.get_all_subdepartments(
+            department_public_id=department_public_id
+        )
+        return [
+            {
+                "public_id": str(sub_dept.public_id),
+                "nome": sub_dept.name,
+                "department_public_id": parent_public_id,
+            }
+            for sub_dept, parent_public_id in rows
         ]
 
     def get_keys_options(self) -> List[Dict[str, Any]]:

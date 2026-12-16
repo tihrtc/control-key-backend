@@ -26,6 +26,8 @@ class KeyTableItemResponse(BaseModel):
     notes: Optional[str] = None
     has_copy: bool = False
     department_name: Optional[str] = None
+    subdepartment_public_id: Optional[str] = None
+    subdepartment_name: Optional[str] = None
     block_name: Optional[str] = None
     floor_name: Optional[str] = None
     status_code: Optional[str] = None
@@ -66,6 +68,7 @@ class KeyOnlyData(BaseModel):
     has_copy: bool = False
     notes: Optional[str] = None
     department_public_id: Optional[str] = None
+    subdepartment_public_id: Optional[str] = None
     block_public_id: Optional[str] = None
     floor_public_id: Optional[str] = None
     status_public_id: Optional[str] = None
@@ -81,6 +84,8 @@ class KeyItemResponse(BaseModel):
     notes: Optional[str] = None
     department_public_id: Optional[str] = None
     department_name: Optional[str] = None
+    subdepartment_public_id: Optional[str] = None
+    subdepartment_name: Optional[str] = None
     block_public_id: Optional[str] = None
     block_name: Optional[str] = None
     floor_public_id: Optional[str] = None
@@ -147,7 +152,11 @@ class KeysFilterParams:
         ),
         department_public_id: Optional[str] = Query(
             None,
-            description="Public ID(s) do setor/departamento (único ou separados por vírgula)",
+            description="Public ID(s) do setor (único ou separados por vírgula)",
+        ),
+        subdepartment_public_id: Optional[str] = Query(
+            None,
+            description="Public ID(s) do subsetor (único ou separados por vírgula)",
         ),
         block_public_id: Optional[str] = Query(
             None,
@@ -192,6 +201,7 @@ class KeysFilterParams:
         self.room_name = _parse_multi_value_query(room_name)
         self.has_copy = has_copy
         self.department_public_id = _parse_multi_value_query(department_public_id)
+        self.subdepartment_public_id = _parse_multi_value_query(subdepartment_public_id)
         self.block_public_id = _parse_multi_value_query(block_public_id)
         self.floor_public_id = _parse_multi_value_query(floor_public_id)
         self.status_public_id = _parse_multi_value_query(status_public_id)
@@ -220,6 +230,7 @@ class KeyCreatePayload(BaseModel):
     has_copy: Optional[bool] = False
     notes: Optional[str] = Field(None, max_length=255)
     department_public_id: Optional[str] = None
+    subdepartment_public_id: Optional[str] = None
     block_public_id: Optional[str] = None
     floor_public_id: Optional[str] = None
     status_public_id: Optional[str] = None
@@ -233,6 +244,7 @@ class KeyUpdatePayload(BaseModel):
     has_copy: Optional[bool] = None
     notes: Optional[str] = Field(None, max_length=255)
     department_public_id: Optional[str] = None
+    subdepartment_public_id: Optional[str] = None
     block_public_id: Optional[str] = None
     floor_public_id: Optional[str] = None
     status_public_id: Optional[str] = None

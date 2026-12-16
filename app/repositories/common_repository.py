@@ -1,9 +1,15 @@
 from typing import Dict, List, Optional, Tuple
 from sqlalchemy import case, func, or_, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, aliased, joinedload
 
 from app.models.status import Status
-from app.models.location import Block, BlockFloor, Department, Floor
+from app.models.location import (
+    Block,
+    BlockFloor,
+    Department,
+    DepartmentSubdepartment,
+    Floor,
+)
 from app.models.key import Key
 from app.models.user import Job, Requester, User
 
@@ -27,11 +33,18 @@ ENTITY_ALIASES: Dict[str, List[str]] = {
         "TB_DEPARTMENT",
         "TB_DEPARTMENTS",
     ],
+    "SUBDEPARTMENT": [
+        "SUBDEPARTMENT",
+        "SUBDEPARTMENTS",
+        "TB_DEPARTMENT_SUBDEPARTMENTS",
+        "TB_SUBDEPARTMENT",
+        "TB_SUBDEPARTMENTS",
+    ],
 }
 
 
 class CommonRepository:
-    """Repositório centralizado de acesso a dados para lookups de chaves, blocos, andares, status, usuários e cargos."""
+    """Repositório centralizado de acesso a dados para lookups de chaves, blocos, andares, setores, subsetores, status, usuários e cargos."""
 
     def __init__(self, db: Session):
         self.db = db
@@ -79,6 +92,61 @@ class CommonRepository:
         stmt = stmt.order_by(*self._floor_order_expressions())
         result = self.db.execute(stmt)
         return list(result.scalars().all())
+
+    def get_all_departments(self) -> List[Department]:
+        """Consulta setores/departamentos ativos (não deletados) ordenados por nome."""
+        stmt = (
+            select(Department)
+            .outerjoin(Status, Department.status_id == Status.id)
+            .where(
+                or_(
+                    Status.code.is_(None),
+                    func.upper(Status.code) != "DELETE",
+                )
+            )
+            .order_by(Department.name.asc())
+        )
+        result = self.db.execute(stmt)
+        return list(result.scalars().all())
+
+    def get_all_subdepartments(
+        self, department_public_id: Optional[str] = None
+    ) -> List[Tuple[Department, Optional[str]]]:
+        """
+        Consulta subsetores ativos (não deletados) via tb_department_subdepartments,
+        retornando (subdepartment_obj, parent_department_public_id).
+        """
+        ParentDept = aliased(Department)
+        SubDept = aliased(Department)
+
+        stmt = (
+            select(
+                SubDept,
+                ParentDept.public_id.label("department_public_id"),
+            )
+            .join(
+                DepartmentSubdepartment,
+                DepartmentSubdepartment.subdepartment_id == SubDept.id,
+            )
+            .join(
+                ParentDept,
+                DepartmentSubdepartment.department_id == ParentDept.id,
+            )
+            .outerjoin(Status, SubDept.status_id == Status.id)
+            .where(
+                or_(
+                    Status.code.is_(None),
+                    func.upper(Status.code) != "DELETE",
+                )
+            )
+        )
+
+        if department_public_id and department_public_id.strip():
+            stmt = stmt.where(ParentDept.public_id == department_public_id.strip())
+
+        stmt = stmt.order_by(SubDept.name.asc())
+        result = self.db.execute(stmt)
+        return [(row[0], str(row[1]) if row[1] else None) for row in result.all()]
 
     def get_all_keys_common(
         self,

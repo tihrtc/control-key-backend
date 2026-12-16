@@ -1,7 +1,7 @@
 from datetime import datetime, time
 from typing import Dict, List, Optional, Tuple, Union
 from sqlalchemy import asc, case, desc, func, or_
-from sqlalchemy.orm import Session, joinedload, load_only
+from sqlalchemy.orm import Session, aliased, joinedload, load_only
 
 from app.models.key import Key
 from app.models.key_movement import KeyMovement
@@ -25,6 +25,7 @@ class KeyRepository:
             .filter(self._not_deleted_filter())
             .options(
                 joinedload(Key.department),
+                joinedload(Key.subdepartment),
                 joinedload(Key.block),
                 joinedload(Key.floor),
                 joinedload(Key.status),
@@ -34,7 +35,7 @@ class KeyRepository:
             )
         )
 
-    def _table_query(self):
+    def _table_query(self, subdepartment_alias):
         """Query otimizada para a tabela paginada: não carrega movimentos nem qr_code."""
         return self.db.query(Key).options(
             load_only(
@@ -46,11 +47,19 @@ class KeyRepository:
                 Key.notes,
                 Key.has_copy,
                 Key.department_id,
+                Key.subdepartment_id,
                 Key.block_id,
                 Key.floor_id,
                 Key.status_id,
             ),
-            joinedload(Key.department).load_only(Department.id, Department.name),
+            joinedload(Key.department).load_only(
+                Department.id, Department.public_id, Department.name
+            ),
+            joinedload(Key.subdepartment.of_type(subdepartment_alias)).load_only(
+                subdepartment_alias.id,
+                subdepartment_alias.public_id,
+                subdepartment_alias.name,
+            ),
             joinedload(Key.block).load_only(Block.id, Block.name),
             joinedload(Key.floor).load_only(Floor.id, Floor.name),
             joinedload(Key.status).load_only(
@@ -167,6 +176,7 @@ class KeyRepository:
 
     def get_only_by_public_id(self, public_id: str) -> Optional[Key]:
         """Carrega apenas os dados do formulário de edição (sem qr_code nem movimentos)."""
+        subdepartment_alias = aliased(Department)
         return (
             self.db.query(Key)
             .options(
@@ -179,12 +189,18 @@ class KeyRepository:
                     Key.has_copy,
                     Key.notes,
                     Key.department_id,
+                    Key.subdepartment_id,
                     Key.block_id,
                     Key.floor_id,
                     Key.status_id,
                 ),
                 joinedload(Key.department).load_only(
-                    Department.id, Department.public_id
+                    Department.id, Department.public_id, Department.name
+                ),
+                joinedload(Key.subdepartment.of_type(subdepartment_alias)).load_only(
+                    subdepartment_alias.id,
+                    subdepartment_alias.public_id,
+                    subdepartment_alias.name,
                 ),
                 joinedload(Key.block).load_only(Block.id, Block.public_id),
                 joinedload(Key.floor).load_only(Floor.id, Floor.public_id),
@@ -195,6 +211,13 @@ class KeyRepository:
         )
 
     def get_department_by_public_id(self, public_id: str) -> Optional[Department]:
+        return (
+            self.db.query(Department)
+            .filter(Department.public_id == public_id.strip())
+            .first()
+        )
+
+    def get_subdepartment_by_public_id(self, public_id: str) -> Optional[Department]:
         return (
             self.db.query(Department)
             .filter(Department.public_id == public_id.strip())
@@ -212,6 +235,16 @@ class KeyRepository:
         return (
             self.db.query(Floor)
             .filter(Floor.public_id == public_id.strip())
+            .first()
+        )
+
+    def get_key_status_by_public_id(self, public_id: str) -> Optional[Status]:
+        return (
+            self.db.query(Status)
+            .filter(
+                Status.public_id == public_id.strip(),
+                Status.entity == "tb_keys",
+            )
             .first()
         )
 
@@ -296,6 +329,7 @@ class KeyRepository:
         sort_by_raw: Optional[str],
         sort_order_raw: Optional[str],
         joins: dict,
+        subdepartment_alias,
     ):
         field = (sort_by_raw or "identifier_code").split(",")[
             0
@@ -323,6 +357,9 @@ class KeyRepository:
         elif field == "department_name":
             joins["need_department"] = True
             clauses.append(direction_fn(Department.name))
+        elif field == "subdepartment_name":
+            joins["need_subdepartment"] = True
+            clauses.append(direction_fn(subdepartment_alias.name))
         elif field in ("status_name", "status"):
             joins["need_status"] = True
             clauses.append(direction_fn(Status.name))
@@ -338,9 +375,11 @@ class KeyRepository:
 
     def search_paginated(self, params: KeysFilterParams) -> Tuple[List[Key], int]:
         """Lista paginada: oculta chaves com status DELETE por padrão, exibindo-as apenas quando o status deletado for explicitamente filtrado."""
-        query = self._table_query()
+        subdepartment_alias = aliased(Department)
+        query = self._table_query(subdepartment_alias)
 
         joined_department = False
+        joined_subdepartment = False
         joined_block = False
         joined_floor = False
         joined_status = False
@@ -377,6 +416,15 @@ class KeyRepository:
                 Department.public_id == department_id
             )
             joined_department = True
+
+        subdepartment_id = self._to_single_value(
+            getattr(params, "subdepartment_public_id", None)
+        )
+        if subdepartment_id:
+            query = query.join(Key.subdepartment.of_type(subdepartment_alias)).filter(
+                subdepartment_alias.public_id == subdepartment_id
+            )
+            joined_subdepartment = True
 
         block_id = self._to_single_value(params.block_public_id)
         if block_id:
@@ -415,10 +463,11 @@ class KeyRepository:
             "need_block": False,
             "need_floor": False,
             "need_department": False,
+            "need_subdepartment": False,
             "need_status": False,
         }
         order_clauses = self._build_order_clauses(
-            params.sort_by, params.sort_order, joins
+            params.sort_by, params.sort_order, joins, subdepartment_alias
         )
 
         if joins["need_block"] and not joined_block:
@@ -427,6 +476,8 @@ class KeyRepository:
             query = query.outerjoin(Key.floor)
         if joins["need_department"] and not joined_department:
             query = query.outerjoin(Key.department)
+        if joins["need_subdepartment"] and not joined_subdepartment:
+            query = query.outerjoin(Key.subdepartment.of_type(subdepartment_alias))
         if joins["need_status"] and not joined_status:
             query = query.outerjoin(Key.status)
 
