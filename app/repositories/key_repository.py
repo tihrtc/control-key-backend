@@ -1,7 +1,7 @@
 from datetime import datetime, time
 from typing import Dict, List, Optional, Tuple, Union
 from sqlalchemy import asc, case, desc, func, or_
-from sqlalchemy.orm import Session, aliased, joinedload, load_only
+from sqlalchemy.orm import Session, aliased, contains_eager, joinedload, load_only
 
 from app.models.key import Key
 from app.models.key_movement import KeyMovement
@@ -376,7 +376,8 @@ class KeyRepository:
     def search_paginated(self, params: KeysFilterParams) -> Tuple[List[Key], int]:
         """Lista paginada: oculta chaves com status DELETE por padrão, exibindo-as apenas quando o status deletado for explicitamente filtrado."""
         subdepartment_alias = aliased(Department)
-        query = self._table_query(subdepartment_alias)
+
+        query = self.db.query(Key)
 
         joined_department = False
         joined_subdepartment = False
@@ -421,9 +422,9 @@ class KeyRepository:
             getattr(params, "subdepartment_public_id", None)
         )
         if subdepartment_id:
-            query = query.join(Key.subdepartment.of_type(subdepartment_alias)).filter(
-                subdepartment_alias.public_id == subdepartment_id
-            )
+            query = query.join(
+                subdepartment_alias, Key.subdepartment_id == subdepartment_alias.id
+            ).filter(subdepartment_alias.public_id == subdepartment_id)
             joined_subdepartment = True
 
         block_id = self._to_single_value(params.block_public_id)
@@ -457,7 +458,7 @@ class KeyRepository:
         if end_dt:
             query = query.filter(Key.created_at <= end_dt)
 
-        total_items = query.distinct().count()
+        total_items = query.distinct(Key.id).count()
 
         joins = {
             "need_block": False,
@@ -477,9 +478,59 @@ class KeyRepository:
         if joins["need_department"] and not joined_department:
             query = query.outerjoin(Key.department)
         if joins["need_subdepartment"] and not joined_subdepartment:
-            query = query.outerjoin(Key.subdepartment.of_type(subdepartment_alias))
+            query = query.outerjoin(
+                subdepartment_alias, Key.subdepartment_id == subdepartment_alias.id
+            )
         if joins["need_status"] and not joined_status:
             query = query.outerjoin(Key.status)
+
+        query = query.options(
+            load_only(
+                Key.id,
+                Key.public_id,
+                Key.identifier_code,
+                Key.key_number,
+                Key.room_name,
+                Key.notes,
+                Key.has_copy,
+                Key.department_id,
+                Key.subdepartment_id,
+                Key.block_id,
+                Key.floor_id,
+                Key.status_id,
+            ),
+            contains_eager(Key.department).load_only(
+                Department.id, Department.public_id, Department.name
+            )
+            if joined_department
+            else joinedload(Key.department).load_only(
+                Department.id, Department.public_id, Department.name
+            ),
+            contains_eager(Key.subdepartment.of_type(subdepartment_alias)).load_only(
+                subdepartment_alias.id,
+                subdepartment_alias.public_id,
+                subdepartment_alias.name,
+            )
+            if joined_subdepartment
+            else joinedload(Key.subdepartment.of_type(subdepartment_alias)).load_only(
+                subdepartment_alias.id,
+                subdepartment_alias.public_id,
+                subdepartment_alias.name,
+            ),
+            contains_eager(Key.block).load_only(Block.id, Block.name)
+            if joined_block
+            else joinedload(Key.block).load_only(Block.id, Block.name),
+            contains_eager(Key.floor).load_only(Floor.id, Floor.name)
+            if joined_floor
+            else joinedload(Key.floor).load_only(Floor.id, Floor.name),
+            contains_eager(Key.status).load_only(
+                Status.id, Status.code, Status.name, Status.color
+            )
+            if joined_status
+            else joinedload(Key.status).load_only(
+                Status.id, Status.code, Status.name, Status.color
+            ),
+        )
 
         query = query.order_by(*order_clauses)
 
