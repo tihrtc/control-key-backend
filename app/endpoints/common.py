@@ -7,10 +7,12 @@ from app.core.sso import get_current_operator
 from app.models.user import User
 from app.schemas.base_schema import APIResponse
 from app.schemas.common_schema import (
+    CommonDepartmentOptionListResponse,
     CommonJobOptionListResponse,
     CommonKeyOptionListResponse,
     CommonLocationOptionListResponse,
     CommonStatusOptionListResponse,
+    CommonSubdepartmentOptionListResponse,
     CommonUserOptionListResponse,
 )
 from app.services.common_service import CommonService
@@ -76,6 +78,47 @@ def get_common_floors(
         success=True,
         message="Andares recuperados com sucesso.",
         data=floors,
+    )
+
+
+@router.get(
+    "/departments",
+    response_model=CommonDepartmentOptionListResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_common_departments(
+    common_service: CommonService = Depends(get_common_service),
+    _: User = Depends(get_current_operator),
+) -> CommonDepartmentOptionListResponse:
+    """Endpoint reutilizável para listar setores/departamentos (public_id e nome)."""
+    departments = common_service.get_departments_options()
+    return APIResponse(
+        success=True,
+        message="Setores recuperados com sucesso.",
+        data=departments,
+    )
+
+
+@router.get(
+    "/subdepartments",
+    response_model=CommonSubdepartmentOptionListResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_common_subdepartments(
+    department_public_id: Optional[str] = Query(
+        None, description="Filtra os subsetores vinculados a um setor (public_id)"
+    ),
+    common_service: CommonService = Depends(get_common_service),
+    _: User = Depends(get_current_operator),
+) -> CommonSubdepartmentOptionListResponse:
+    """Endpoint reutilizável para listar subsetores (public_id e nome)."""
+    subdepartments = common_service.get_subdepartments_options(
+        department_public_id=department_public_id
+    )
+    return APIResponse(
+        success=True,
+        message="Subsetores recuperados com sucesso.",
+        data=subdepartments,
     )
 
 

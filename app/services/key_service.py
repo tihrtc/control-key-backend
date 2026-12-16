@@ -101,6 +101,7 @@ class KeyService:
 
     def _serialize_table_item(self, key: Key) -> KeyTableItemResponse:
         status_obj: Optional[Status] = getattr(key, "status", None)
+        subdept = getattr(key, "subdepartment", None)
 
         return KeyTableItemResponse(
             public_id=key.public_id,
@@ -110,6 +111,8 @@ class KeyService:
             notes=getattr(key, "notes", None),
             has_copy=bool(getattr(key, "has_copy", False)),
             department_name=key.department.name if key.department else None,
+            subdepartment_public_id=subdept.public_id if subdept else None,
+            subdepartment_name=subdept.name if subdept else None,
             block_name=key.block.name if key.block else None,
             floor_name=key.floor.name if key.floor else None,
             status_code=getattr(status_obj, "code", None) if status_obj else None,
@@ -119,6 +122,7 @@ class KeyService:
 
     def _serialize_key(self, key: Key) -> KeyItemResponse:
         status_obj: Optional[Status] = getattr(key, "status", None)
+        subdept = getattr(key, "subdepartment", None)
 
         return KeyItemResponse(
             public_id=key.public_id,
@@ -132,6 +136,8 @@ class KeyService:
                 key.department.public_id if key.department else None
             ),
             department_name=key.department.name if key.department else None,
+            subdepartment_public_id=subdept.public_id if subdept else None,
+            subdepartment_name=subdept.name if subdept else None,
             block_public_id=key.block.public_id if key.block else None,
             block_name=key.block.name if key.block else None,
             floor_public_id=key.floor.public_id if key.floor else None,
@@ -148,42 +154,66 @@ class KeyService:
     def _resolve_relations(
         self,
         department_public_id: Optional[str],
+        subdepartment_public_id: Optional[str],
         block_public_id: Optional[str],
         floor_public_id: Optional[str],
         status_public_id: Optional[str],
+        *,
+        clear_missing_optional: bool = False,
     ) -> dict:
         resolved: dict = {}
 
-        if department_public_id:
-            dept = self.key_repo.get_department_by_public_id(department_public_id)
+        if department_public_id and department_public_id.strip():
+            dept = self.key_repo.get_department_by_public_id(
+                department_public_id.strip()
+            )
             if not dept:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Setor/departamento não encontrado.",
                 )
             resolved["department_id"] = dept.id
+        elif clear_missing_optional and department_public_id is not None:
+            resolved["department_id"] = None
 
-        if block_public_id:
-            block = self.key_repo.get_block_by_public_id(block_public_id)
+        if subdepartment_public_id and subdepartment_public_id.strip():
+            subdept = self.key_repo.get_subdepartment_by_public_id(
+                subdepartment_public_id.strip()
+            )
+            if not subdept:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Subsetor não encontrado.",
+                )
+            resolved["subdepartment_id"] = subdept.id
+        elif clear_missing_optional and subdepartment_public_id is not None:
+            resolved["subdepartment_id"] = None
+
+        if block_public_id and block_public_id.strip():
+            block = self.key_repo.get_block_by_public_id(block_public_id.strip())
             if not block:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Bloco não encontrado.",
                 )
             resolved["block_id"] = block.id
+        elif clear_missing_optional and block_public_id is not None:
+            resolved["block_id"] = None
 
-        if floor_public_id:
-            floor = self.key_repo.get_floor_by_public_id(floor_public_id)
+        if floor_public_id and floor_public_id.strip():
+            floor = self.key_repo.get_floor_by_public_id(floor_public_id.strip())
             if not floor:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Pavimento/andar não encontrado.",
                 )
             resolved["floor_id"] = floor.id
+        elif clear_missing_optional and floor_public_id is not None:
+            resolved["floor_id"] = None
 
-        if status_public_id:
+        if status_public_id and status_public_id.strip():
             st = self.status_repo.get_active_by_public_id(
-                status_public_id, entity="tb_keys"
+                status_public_id.strip(), entity="tb_keys"
             )
             if not st:
                 raise HTTPException(
@@ -265,6 +295,7 @@ class KeyService:
             )
 
         status_obj: Optional[Status] = getattr(key, "status", None)
+        subdept = getattr(key, "subdepartment", None)
 
         return KeyOnlyData(
             public_id=key.public_id,
@@ -276,6 +307,7 @@ class KeyService:
             department_public_id=(
                 key.department.public_id if key.department else None
             ),
+            subdepartment_public_id=subdept.public_id if subdept else None,
             block_public_id=key.block.public_id if key.block else None,
             floor_public_id=key.floor.public_id if key.floor else None,
             status_public_id=status_obj.public_id if status_obj else None,
@@ -294,6 +326,7 @@ class KeyService:
 
         relations = self._resolve_relations(
             department_public_id=payload.department_public_id,
+            subdepartment_public_id=getattr(payload, "subdepartment_public_id", None),
             block_public_id=payload.block_public_id,
             floor_public_id=payload.floor_public_id,
             status_public_id=payload.status_public_id,
@@ -341,6 +374,7 @@ class KeyService:
                 existing.has_copy = bool(payload.has_copy)
                 existing.notes = payload.notes.strip() if payload.notes else None
                 existing.department_id = relations.get("department_id")
+                existing.subdepartment_id = relations.get("subdepartment_id")
                 existing.block_id = relations.get("block_id")
                 existing.floor_id = relations.get("floor_id")
                 existing.status_id = target_status_id
@@ -382,6 +416,7 @@ class KeyService:
             has_copy=bool(payload.has_copy),
             notes=payload.notes.strip() if payload.notes else None,
             department_id=relations.get("department_id"),
+            subdepartment_id=relations.get("subdepartment_id"),
             block_id=relations.get("block_id"),
             floor_id=relations.get("floor_id"),
             status_id=target_status_id,
@@ -453,9 +488,11 @@ class KeyService:
 
         relations = self._resolve_relations(
             department_public_id=payload.department_public_id,
+            subdepartment_public_id=getattr(payload, "subdepartment_public_id", None),
             block_public_id=payload.block_public_id,
             floor_public_id=payload.floor_public_id,
             status_public_id=payload.status_public_id,
+            clear_missing_optional=True,
         )
 
         try:
@@ -480,6 +517,8 @@ class KeyService:
 
             if "department_id" in relations:
                 key.department_id = relations["department_id"]
+            if "subdepartment_id" in relations:
+                key.subdepartment_id = relations["subdepartment_id"]
             if "block_id" in relations:
                 key.block_id = relations["block_id"]
             if "floor_id" in relations:

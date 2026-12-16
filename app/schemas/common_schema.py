@@ -4,7 +4,7 @@ from app.schemas.base_schema import APIResponse
 
 
 # ============================================================================
-# OUTBOUND SCHEMAS — COMMON LOOKUPS (KEYS, BLOCKS, FLOORS, STATUSES, USERS, JOBS)
+# OUTBOUND SCHEMAS — COMMON LOOKUPS (KEYS, BLOCKS, FLOORS, DEPARTMENTS, SUBDEPARTMENTS, STATUSES, USERS, JOBS)
 # ============================================================================
 
 class CommonLocationOptionResponse(BaseModel):
@@ -15,6 +15,32 @@ class CommonLocationOptionResponse(BaseModel):
     has_floors: Optional[bool] = Field(
         None,
         description="Indica se o bloco possui andares (aplicável a blocos).",
+    )
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CommonDepartmentOptionResponse(BaseModel):
+    """Schema de saída para opções de Setor/Departamento (public_id e nome)."""
+
+    public_id: str = Field(..., description="Public UUID do Setor/Departamento.")
+    nome: str = Field(..., description="Nome do Setor/Departamento.")
+    has_subdepartments: Optional[bool] = Field(
+        None,
+        description="Indica se o setor possui subsetores.",
+    )
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CommonSubdepartmentOptionResponse(BaseModel):
+    """Schema de saída para opções de Subsetor (public_id, nome e vínculo com o setor)."""
+
+    public_id: str = Field(..., description="Public UUID do Subsetor.")
+    nome: str = Field(..., description="Nome do Subsetor.")
+    department_public_id: Optional[str] = Field(
+        None,
+        description="Public UUID do Setor/Departamento pai, quando aplicável.",
     )
 
     model_config = ConfigDict(from_attributes=True)
@@ -77,6 +103,8 @@ class CommonJobOptionResponse(BaseModel):
 # ============================================================================
 
 CommonLocationOptionListResponse = APIResponse[List[CommonLocationOptionResponse]]
+CommonDepartmentOptionListResponse = APIResponse[List[CommonDepartmentOptionResponse]]
+CommonSubdepartmentOptionListResponse = APIResponse[List[CommonSubdepartmentOptionResponse]]
 CommonKeyOptionListResponse = APIResponse[List[CommonKeyOptionResponse]]
 CommonStatusOptionListResponse = APIResponse[List[CommonStatusOptionResponse]]
 CommonUserOptionListResponse = APIResponse[List[CommonUserOptionResponse]]
